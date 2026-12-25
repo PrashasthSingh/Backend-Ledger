@@ -1,6 +1,13 @@
 name: Ledger integration
 on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "tests/ledger.integration.cjs"
+      - "package*.json"
+      - ".github/workflows/ledger-integration.yml"
   push:
+    branches: [main]
     paths:
       - "src/**"
       - "tests/ledger.integration.cjs"
