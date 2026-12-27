@@ -2,9 +2,8 @@ const app = require("./app");
 const env = require("./config/env");
 const connectDB = require("./config/db");
 const logger = require("./utils/logger");
-// Side-effect import: wires the EventEmitter -> BullMQ bridge for emails & runs worker listener
+// Side-effect import: registers email delivery and starts the queue worker when configured
 require("./jobs/email.queue");
-require("./jobs/email.worker");
 
 const start = async () => {
   await connectDB();
