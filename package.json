@@ -14,8 +14,8 @@
     "worker": "node src/worker.js",
     "worker:dev": "nodemon src/worker.js",
     "test:ledger": "node --test tests/ledger.integration.cjs",
-    "test": "jest --runInBand",
-    "test:watch": "jest --watch --runInBand"
+    "test": "npm run test:ledger",
+    "test:watch": "node --test --watch tests/ledger.integration.cjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

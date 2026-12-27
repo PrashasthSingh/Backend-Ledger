@@ -6,6 +6,7 @@ const mongoose = require("mongoose");
 // Use a disposable local replica set only. Never read the application's DB URI.
 const uri = "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true";
 const dbName = "ledger_test_" + randomUUID().replaceAll("-", "");
+process.env.NODE_ENV = "production";
 process.env.MONGO_URI = uri;
 process.env.JWT_ACCESS_SECRET = randomUUID();
 process.env.JWT_REFRESH_SECRET = randomUUID();
@@ -99,5 +100,53 @@ test("transfer invariants on a local replica set", async (t) => {
     assert.equal((await Account.findById(to._id)).balance, 10);
     assert.equal(await LedgerEntry.countDocuments({ account: { $in: [from._id, to._id] } }), 0);
     assert.equal(await Transaction.countDocuments({ fromAccount: from._id, status: "COMPLETED" }), 0);
+  });
+
+  await t.test("HTTP registration, login, funding and idempotent transfer", async (ctx) => {
+    // Only mount the app. No email worker or external service is started.
+    const app = require("../src/app");
+    const server = app.listen(0, "127.0.0.1");
+    await require("node:events").once(server, "listening");
+    ctx.after(() => new Promise((resolve) => server.close(resolve)));
+    const base = "http://127.0.0.1:" + server.address().port + "/api/v1";
+    async function request(path, body, status, token) {
+      const res = await fetch(base + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token && { Authorization: "Bearer " + token }),
+        },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      assert.equal(res.status, status, path + ": " + json.message);
+      return json.data;
+    }
+    async function customer(name) {
+      const creds = { email: name + "@example.invalid", password: randomUUID() };
+      await request("/auth/register", { name, ...creds }, 201);
+      const { accessToken } = await request("/auth/login", creds, 200);
+      const account = await request("/accounts", {}, 201, accessToken);
+      return { token: accessToken, number: account.accountNumber };
+    }
+    const a = await customer("sender");
+    const b = await customer("recipient");
+    await request("/transactions/deposit", {
+      accountNumber: a.number, amount: 100, idempotencyKey: randomUUID(),
+    }, 201, a.token);
+    const payment = {
+      fromAccountNumber: a.number, toAccountNumber: b.number,
+      amount: 40, idempotencyKey: randomUUID(),
+    };
+    const send = () => request("/transactions/transfer", payment, 201, a.token);
+    const first = await send();
+    const retry = await send();
+    assert.equal(first.status, "COMPLETED");
+    assert.equal(retry.reference, first.reference);
+    for (const [client, expected] of [[a, 60], [b, 40]]) {
+      const [account] = await request("/accounts/me", undefined, 200, client.token);
+      assert.equal(account.balance, expected);
+    }
+    assert.equal(await LedgerEntry.countDocuments({ transaction: first._id }), 2);
   });
 });
